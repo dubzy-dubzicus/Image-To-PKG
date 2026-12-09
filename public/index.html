@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Image-To-PKG</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: system-ui, -apple-system, sans-serif; background: #0b0c10; color: #c5c6c7; min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 40px 20px; }
+  .card { background: #1f2833; border: 1px solid #45a29e; border-radius: 12px; padding: 32px; max-width: 640px; width: 100%; box-shadow: 0 8px 32px rgba(0,0,0,0.4); }
+  h1 { color: #66fcf1; margin-bottom: 8px; font-size: 28px; }
+  p { color: #95a5a6; margin-bottom: 24px; font-size: 14px; }
+  label { display: block; margin: 16px 0 6px; font-size: 14px; color: #45a29e; font-weight: 600; }
+  input[type="file"], input[type="text"] { width: 100%; padding: 10px; border: 1px solid #45a29e; border-radius: 6px; background: #0b0c10; color: #c5c6c7; font-size: 14px; }
+  input[type="text"] { max-width: 300px; }
+  button { margin-top: 24px; width: 100%; padding: 12px; background: #45a29e; color: #0b0c10; border: none; border-radius: 6px; font-size: 16px; font-weight: 700; cursor: pointer; }
+  button:hover { background: #66fcf1; }
+  button:disabled { opacity: 0.6; cursor: not-allowed; }
+  .hint { margin-top: 20px; font-size: 12px; color: #95a5a6; border-top: 1px solid #45a29e; padding-top: 14px; line-height: 1.5; }
+  .result { margin-top: 16px; display: none; }
+  .result a { color: #66fcf1; text-decoration: none; font-weight: 600; }
+  .result a:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Image-To-PKG</h1>
+  <p>Convert an image into a PlayStation 4 package. When opened, the app shows only your image.</p>
+
+  <form id="form" enctype="multipart/form-data">
+    <label>Image (required)</label>
+    <input type="file" name="image" accept="image/*" required>
+
+    <label>App name (shown in PS4 main menu)</label>
+    <input type="text" name="title" value="Image App" placeholder="My Image App">
+
+    <label>Custom icon (icon0.png, 256x256 recommended)</label>
+    <input type="file" name="icon" accept="image/png,image/jpeg">
+
+    <label>Loading screen / background (pic0.png, 1920x1080 recommended)</label>
+    <input type="file" name="bg" accept="image/png,image/jpeg">
+
+    <label>Output filename</label>
+    <input type="text" name="outName" placeholder="myapp.pkg">
+
+    <button type="submit" id="btn">Build PKG</button>
+  </form>
+
+  <div id="result" class="result"></div>
+
+  <div class="hint">
+    <b>How it works:</b> builds a minimal PKG container with <i>param.sfo</i> (title), <i>icon0.png</i> (menu icon), <i>pic0.png</i> (loading screen), and your image as the payload.<br>
+    Install on a jailbroken/homebrew PS4 or load with a PKG loader. Official retail consoles require a Sony signature to install packages.
+  </div>
+</div>
+
+<script>
+document.getElementById('form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById('btn');
+  const result = document.getElementById('result');
+  btn.disabled = true;
+  btn.textContent = 'Building...';
+  result.style.display = 'none';
+
+  const formData = new FormData(e.target);
+  try {
+    const res = await fetch('/convert', { method: 'POST', body: formData });
+    if (!res.ok) throw new Error(await res.text());
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const filename = res.headers.get('content-disposition')?.match(/filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/)?.[1] || 'app.pkg';
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+
+    result.style.display = 'block';
+    result.innerHTML = '<p>PKG ready!</p><a href="' + url + '" download="' + filename + '">Download ' + filename + '</a>';
+  } catch (err) {
+    alert('Conversion failed: ' + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Build PKG';
+  }
+});
+</script>
+</body>
+</html>
