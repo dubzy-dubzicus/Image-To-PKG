@@ -1,20 +1,20 @@
 {
   "name": "image-to-pkg",
   "version": "1.0.0",
-  "description": "Convert an image into a PlayStation 4 package (PKG) with custom name, icon, and loading screen",
-  "main": "index.js",
+  "description": "Convert an image into a PlayStation 4 homebrew package (PKG) with custom name, icon, and loading screen",
+  "main": "server.js",
   "bin": {
     "image-to-pkg": "cli.js"
   },
   "scripts": {
-    "start": "node cli.js",
-    "web": "node server.js"
+    "start": "node server.js",
+    "web": "node server.js",
+    "cli": "node cli.js",
+    "test": "node test/backend.test.js"
   },
   "dependencies": {
     "express": "^4.21.2",
-    "form-data": "^4.0.7",
     "multer": "^1.4.5-lts.1",
-    "node-fetch": "^3.3.2",
     "sharp": "^0.33.5"
   },
   "engines": {

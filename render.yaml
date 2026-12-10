@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: image-to-pkg
+    env: docker
+    region: oregon          # change to your preferred region
+    plan: starter           # Docker deployment requires a paid Render plan (free tier has no Docker)
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 3000
+      # OO_PS4_TOOLCHAIN is set inside the Dockerfile, no need to set here.
+    healthCheckPath: /api/health
+    autoDeploy: true
+
+# Notes:
+# - Render's free tier does NOT support Docker deploys and offers ~512 MB RAM
+#   with an ephemeral filesystem. A paid "starter" plan (or self-hosted Docker)
+#   is required for this Docker-based deployment.
+# - The starter plan provides ~512 MB RAM. The application compiles a single
+#   small C++ file with clang + lld at build time; this fits in 512 MB but is
+#   tight. Avoid running concurrent builds (the backend caps at 4).
+# - Generated PKGs are stored in the container's tmpdir and are available for
+#   download immediately after a successful build. They do NOT survive a
+#   redeploy or restart (ephemeral filesystem). Download promptly.

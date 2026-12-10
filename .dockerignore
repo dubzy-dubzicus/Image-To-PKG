@@ -1,0 +1,9 @@
+node_modules/
+npm-debug.log
+.git/
+.gitignore
+README.md
+test/
+tmp/
+*.tmp
+.DS_Store

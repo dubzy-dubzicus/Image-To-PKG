@@ -20,19 +20,44 @@
   .result { margin-top: 16px; display: none; }
   .result a { color: #66fcf1; text-decoration: none; font-weight: 600; }
   .result a:hover { text-decoration: underline; }
+
+  /* Preview */
+  #preview { margin-top: 16px; display: none; border: 1px solid #45a29e; border-radius: 8px; background: #0b0c10; padding: 12px; text-align: center; }
+  #preview img { max-width: 100%; max-height: 260px; border-radius: 6px; display: block; margin: 0 auto 10px; }
+  #preview .meta { font-size: 12px; color: #95a5a6; }
+
+  /* Progress */
+  .progress { margin-top: 16px; display: none; border: 1px solid #45a29e; border-radius: 8px; background: #0b0c10; padding: 14px; }
+  .progress .stage { font-size: 13px; color: #66fcf1; margin-bottom: 6px; font-weight: 600; }
+  .progress ul { list-style: none; padding: 0; margin: 0; max-height: 180px; overflow-y: auto; font-size: 12px; font-family: ui-monospace, SFMono-Regular, monospace; }
+  .progress li { padding: 4px 0; border-bottom: 1px solid #233; color: #95a5a6; }
+  .progress li.done { color: #45a29e; }
+  .progress li.current { color: #66fcf1; font-weight: 700; }
+  .progress li.fail { color: #ff5f56; }
+
+  .health { margin-top: 12px; font-size: 12px; padding: 8px 10px; border-radius: 6px; display: none; }
+  .health.ok { background: #1b3a2e; border: 1px solid #45a29e; color: #66fcf1; }
+  .health.bad { background: #3a1b1b; border: 1px solid #ff5f56; color: #ff5f56; }
 </style>
 </head>
 <body>
 <div class="card">
   <h1>Image-To-PKG</h1>
-  <p>Convert an image into a PlayStation 4 package. When opened, the app shows only your image.</p>
+  <p>Convert an image into a PlayStation 4 homebrew package. The generated app displays your image full-screen when launched.</p>
+
+  <div id="health" class="health"></div>
 
   <form id="form" enctype="multipart/form-data">
-    <label>Image (required)</label>
-    <input type="file" name="image" accept="image/*" required>
+    <label>Image (required &mdash; PNG, JPG, JPEG)</label>
+    <input type="file" name="image" accept="image/png,image/jpeg,image/jpg" required id="imageInput">
+
+    <div id="preview"></div>
 
     <label>App name (shown in PS4 main menu)</label>
-    <input type="text" name="title" value="Image App" placeholder="My Image App">
+    <input type="text" name="title" value="Image Viewer" placeholder="My Image App">
+
+    <label>Application identifier / Title ID (1&ndash;12 uppercase alphanumeric)</label>
+    <input type="text" name="appId" value="IMG000001" placeholder="IMG000001">
 
     <label>Custom icon (icon0.png, 256x256 recommended)</label>
     <input type="file" name="icon" accept="image/png,image/jpeg">
@@ -46,47 +71,175 @@
     <button type="submit" id="btn">Build PKG</button>
   </form>
 
+  <div id="progress" class="progress">
+    <div class="stage" id="currentStage">Queued</div>
+    <ul id="stageLog"></ul>
+  </div>
+
   <div id="result" class="result"></div>
 
   <div class="hint">
-    <b>How it works:</b> builds a minimal PKG container with <i>param.sfo</i> (title), <i>icon0.png</i> (menu icon), <i>pic0.png</i> (loading screen), and your image as the payload.<br>
-    Install on a jailbroken/homebrew PS4 or load with a PKG loader. Official retail consoles require a Sony signature to install packages.
+    <b>How it works:</b> your image is compiled into a minimal PS4 homebrew viewer using the OpenOrbis PS4 toolchain on the server.<br>
+    The viewer shows your image full-screen, preserves its aspect ratio, and works offline after installation.<br>
+    Install on a jailbroken/homebrew PS4. Official retail consoles require a Sony-signed package.
   </div>
 </div>
 
 <script>
-document.getElementById('form').addEventListener('submit', async (e) => {
+const form = document.getElementById('form');
+const imageInput = document.getElementById('imageInput');
+const preview = document.getElementById('preview');
+const btn = document.getElementById('btn');
+const progress = document.getElementById('progress');
+const currentStage = document.getElementById('currentStage');
+const stageLog = document.getElementById('stageLog');
+const result = document.getElementById('result');
+const health = document.getElementById('health');
+
+// Image preview
+imageInput.addEventListener('change', () => {
+  const file = imageInput.files[0];
+  if (!file) return;
+  const url = URL.createObjectURL(file);
+  preview.innerHTML = '<img src="' + url + '" alt="preview">' +
+    '<div class="meta">' + escapeHtml(file.name) + '&nbsp;·&nbsp;' + formatBytes(file.size) + '</div>';
+  preview.style.display = 'block';
+  URL.revokeObjectURL(url);
+});
+
+// Health check
+async function refreshHealth() {
+  try {
+    const res = await fetch('/api/health');
+    const data = await res.json();
+    health.style.display = 'block';
+    if (data.toolchainAvailable) {
+      health.className = 'health ok';
+      health.textContent = 'Server ready &middot; OpenOrbis toolchain available';
+    } else {
+      health.className = 'health bad';
+      health.textContent = 'Server ready &middot; Toolchain unavailable: ' + (data.toolchainReason || 'unknown');
+    }
+  } catch (e) {
+    health.style.display = 'block';
+    health.className = 'health bad';
+    health.textContent = 'Health check failed.';
+  }
+}
+refreshHealth();
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":"&#39;" }[c]));
+}
+function formatBytes(b) {
+  if (b === 0) return '0 B';
+  const k = 1024;
+  const sizes = ['B','KB','MB','GB'];
+  const i = Math.floor(Math.log(b) / Math.log(k));
+  return parseFloat((b / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+}
+
+const STAGE_LABELS = {
+  queued: 'Queued',
+  validating: 'Validating inputs',
+  preparing_image: 'Preparing image',
+  generating_app: 'Generating application',
+  compiling: 'Compiling with OpenOrbis',
+  preparing_package: 'Preparing package',
+  validating_package: 'Validating package',
+  completed: 'Completed',
+  failed: 'Failed',
+};
+
+let pollTimer = null;
+let jobId = null;
+
+function addLog(text, cls) {
+  const li = document.createElement('li');
+  li.textContent = text;
+  if (cls) li.className = cls;
+  stageLog.appendChild(li);
+  stageLog.scrollTop = stageLog.scrollHeight;
+}
+
+function showProgress(show) {
+  progress.style.display = show ? 'block' : 'none';
+}
+
+form.addEventListener('submit', async (e) => {
   e.preventDefault();
-  const btn = document.getElementById('btn');
-  const result = document.getElementById('result');
   btn.disabled = true;
   btn.textContent = 'Building...';
   result.style.display = 'none';
+  showProgress(true);
+  stageLog.innerHTML = '';
+  currentStage.textContent = 'Queued';
+  addLog('Build job submitted', 'current');
 
-  const formData = new FormData(e.target);
+  const formData = new FormData(form);
   try {
-    const res = await fetch('/convert', { method: 'POST', body: formData });
-    if (!res.ok) throw new Error(await res.text());
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const filename = res.headers.get('content-disposition')?.match(/filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/)?.[1] || 'app.pkg';
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-
-    result.style.display = 'block';
-    result.innerHTML = '<p>PKG ready!</p><a href="' + url + '" download="' + filename + '">Download ' + filename + '</a>';
+    const res = await fetch('/api/build', { method: 'POST', body: formData });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Build request failed');
+    jobId = data.jobId;
+    addLog('Job created: ' + jobId);
+    pollTimer = setInterval(pollStatus, 1500);
   } catch (err) {
-    alert('Conversion failed: ' + err.message);
+    alert('Build failed: ' + err.message);
   } finally {
     btn.disabled = false;
     btn.textContent = 'Build PKG';
   }
 });
+
+async function pollStatus() {
+  if (!jobId) return;
+  try {
+    const res = await fetch('/api/build/' + jobId);
+    if (!res.ok) {
+      if (res.status === 404) {
+        addLog('Job not found on server.', 'fail');
+        stopPoll();
+        return;
+      }
+      throw new Error('Status check failed');
+    }
+    const data = await res.json();
+    currentStage.textContent = (data.stage && STAGE_LABELS[data.stage]) || data.status;
+
+    // Render logs
+    stageLog.innerHTML = '';
+    (data.logs || []).forEach((entry, idx) => {
+      const done = data.status === 'completed' && idx < data.logs.length - 1;
+      const fail = data.status === 'failed' && idx === data.logs.length - 1;
+      addLog(entry, fail ? 'fail' : (done ? 'done' : ''));
+    });
+
+    if (data.status === 'completed') {
+      stopPoll();
+      addLog('Build completed.', 'done');
+      result.style.display = 'block';
+      result.innerHTML = '<p>PKG ready!</p>' +
+        '<p><strong>Title:</strong> ' + escapeHtml(data.result.title) + '<br>' +
+        '<strong>App ID:</strong> ' + escapeHtml(data.result.appId) + '<br>' +
+        '<strong>Image:</strong> ' + data.result.image.format + ' ' + data.result.image.width + 'x' + data.result.image.height + '<br>' +
+        '<strong>Size:</strong> ' + (data.result.size ? formatBytes(data.result.size) : 'unknown') + '</p>' +
+        '<a href="' + data.result.downloadUrl + '" download>Download ' + escapeHtml((data.result.appId || 'app') + '.pkg') + '</a>';
+    } else if (data.status === 'failed') {
+      stopPoll();
+      addLog('Build failed: ' + (data.error && data.error.message ? data.error.message : 'unknown error'), 'fail');
+      alert('Build failed: ' + (data.error && data.error.message ? data.error.message : 'unknown error'));
+    }
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+function stopPoll() {
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  btn.disabled = false;
+  btn.textContent = 'Build PKG';
+}
 </script>
 </body>
 </html>
